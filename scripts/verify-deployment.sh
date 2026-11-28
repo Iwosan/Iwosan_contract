@@ -12,7 +12,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-Verify deployed WASM hashes against a deployment manifest.
+Verify deployed WASM hashes against a deployment manifest
 Rebuilds contracts from source and compares hashes.
 
 Options:
