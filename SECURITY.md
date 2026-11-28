@@ -101,7 +101,7 @@ The deployment manifest is generated automatically by `scripts/deploy_all.sh` du
 2. The manifest is committed to version control and tagged with the corresponding release.
 3. Users can independently rebuild from the tagged commit and verify hashes match the manifest.
 
-**Note:** Manifest signing via digital signatures is not currently implemented. For Mainnet, the Git commit hash and release tag provide integrity guarantees via GitHub's commit signing features. Future deployments may add additional signing layers using a dedicated DeploymentRegistry contract or HSM-backed key material.
+**Note:** Manifest signing via digital signatures is not currently implemented. For Mainnet, the Git commit hash and release tag provide integrity guarantees via GitHub's commit signing features. Future deployments may add additional signing layers using a dedicated Deployment Registry contract or HSM-backed key material.
 
 ## Bug Bounty
 
