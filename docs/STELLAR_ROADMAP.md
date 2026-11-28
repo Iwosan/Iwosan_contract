@@ -56,6 +56,7 @@ Iwosan is a healthcare marketplace (medical equipment sale and rental, orthodox 
 - **Courses and quizzes.** Each course has short lessons and a quiz; passing earns a certificate that expires and is renewed with a refresher course.
 - **Certificates on Stellar.** Accredited trainers (hospitals, nursing schools, pharmacist associations, first-aid instructors) issue certificates through the `training-certification` contract, so anyone can verify them.
 - **Safer marketplace.** Drug and equipment sellers can be required to hold a sales certificate, and clinics can hire personnel with a valid first-aid certificate.
+- **Rewards, competitions and tuition.** The best trainees in each cohort and competition winners are rewarded in USDC, XLM or another Stellar token from a Soroban prize pool; tuition is paid in USDC, XLM or naira (path payments, SEP-24 cash-in), optionally held in escrow until the course is delivered, and sponsors can fund scholarships through `scholarship-fund`.
 
 ## Suggested order
 1. Path payments, sponsored accounts and passkey login: payments for everyone, no XLM, no seed phrases.

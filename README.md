@@ -39,6 +39,20 @@ On-chain: `contracts/training-certification` lets accredited trainers publish co
 
 Course content must be reviewed by a doctor, a pharmacist and a first-aid instructor before it is published ([Iwosan_api#51](https://github.com/Iwosan/Iwosan_api/issues/51)).
 
+#### Rewards, competitions and tuition on Stellar
+
+Training payments run on Stellar from start to finish:
+
+| What | How it works on Stellar |
+|---|---|
+| **Rewards for the best trainees** | At the end of each training cohort, the overall best performers (highest quiz scores) are rewarded in **USDC, XLM or another Stellar token**, paid straight to their wallet in seconds for a fraction of a cent. |
+| **Competitions** | Regular competitions, such as first-aid quizzes and safe-dispensing challenges, with the prize pool held in a Soroban contract. Winners are paid from the pool automatically once results are final. |
+| **Tuition fees** | Trainees pay tuition in USDC, XLM or a naira stablecoin (path payments convert it to the asset the trainer accepts), or cash in through a local anchor (SEP-24). Fees can be held in escrow and released to the trainer when the course has been delivered. |
+| **Scholarships and sponsors** | NGOs, employers and diaspora sponsors can pay a trainee's tuition directly, or fund scholarships through the existing `scholarship-fund` contract. |
+| **Verifiable results** | Certificates, competition results and reward payouts are recorded on Stellar, so anyone can check who won and that they were paid. |
+
+Courses, quizzes and certificates are available now; rewards, competitions and tuition payments are planned next.
+
 ### Stellar roadmap
 
 Planned contracts (full plan in [docs/STELLAR_ROADMAP.md](docs/STELLAR_ROADMAP.md)):
