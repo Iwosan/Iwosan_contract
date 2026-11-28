@@ -880,7 +880,7 @@ _No `DataKey` enum found; contract may use inline keys or instance storage only.
 - [ ] Operational workflow contracts use `ttl-config::operational` helpers
 - [ ] Ephemeral counters use `ttl-config::ephemeral` helpers
 - [ ] Every new persistent key is listed in this document
-- [ ] Retention class matches the `ttl-config` constants in code
+- [ ] Retention class matches the `ttl-config` constants in code.
 
 ## References
 
