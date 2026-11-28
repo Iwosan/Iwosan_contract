@@ -25,6 +25,20 @@ Payments are held in a Soroban escrow contract and released to the seller only w
 
 The existing clinical modules (records, appointments, pharmacy, lab, telemedicine) remain and support the marketplace.
 
+### Training of personnel
+
+Iwosan trains sellers and medical personnel through short courses. Each course ends with a quiz; passing earns a certificate that expires and is renewed with a refresher course. Certificates are recorded on Stellar, so buyers, employers and the marketplace can check them.
+
+| Track | What it covers |
+|---|---|
+| **Selling medical equipment** | Registered devices only; honesty about used and refurbished items; recording serial numbers; oxygen and electrical safety; showing buyers safe use; cleaning, inspecting and repairing rental equipment |
+| **Selling orthodox and native drugs** | NAFDAC numbers, expiry dates and signs of fake packs; correct storage (including 2–8 °C for insulin); prescription-only medicines such as antibiotics; dose advice; honest claims for native medicine; reporting side effects to NAFDAC |
+| **First aid for common diseases and emergencies** | Scene safety and calling 112; severe bleeding; burns; choking; dehydration from diarrhoea and cholera (oral rehydration solution); malaria fever and its danger signs; seizures; snakebite; asthma attacks |
+
+On-chain: `contracts/training-certification` lets accredited trainers publish courses and issue certificates, and `has_valid_certificate(person, track)` lets anyone (including other contracts) check them.
+
+Course content must be reviewed by a doctor, a pharmacist and a first-aid instructor before it is published ([Iwosan_api#51](https://github.com/Iwosan/Iwosan_api/issues/51)).
+
 ### Stellar roadmap
 
 Planned contracts (full plan in [docs/STELLAR_ROADMAP.md](docs/STELLAR_ROADMAP.md)):

@@ -233,7 +233,6 @@ curl "https://friendbot.stellar.org?addr=$(soroban keys address deployer)"
 2. ✅ Check [API_REFERENCE.md](API_REFERENCE.md) for detailed API docs
 3. ✅ Review [SECURITY.md](SECURITY.md) for security considerations
 4. ✅ Follow [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment
-5. ✅ See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for project overview
 
 ## Support
 

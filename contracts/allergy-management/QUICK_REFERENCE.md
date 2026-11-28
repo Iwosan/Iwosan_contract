@@ -241,7 +241,6 @@ allergy-management/
 
 - **Docs**: README.md, DEPLOYMENT.md, EXAMPLES.md
 - **Security**: SECURITY.md
-- **Summary**: IMPLEMENTATION_SUMMARY.md
 
 ---
 
