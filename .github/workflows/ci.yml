@@ -28,6 +28,7 @@ env:
     -p treatment-crowdfund
     -p micro-insurance-pool
     -p training-certification
+    -p medical-voucher
     -p healthcare-credentialing
     -p hospital-discharge-management
     -p insurer-registry
@@ -53,6 +54,7 @@ env:
     -p treatment-crowdfund
     -p micro-insurance-pool
     -p training-certification
+    -p medical-voucher
     -p healthcare-credentialing
     -p hospital-discharge-management
     -p insurer-registry
@@ -76,6 +78,7 @@ env:
     -p micro-insurance-pool
     -p training-certification
     -p iwosan-marketplace
+    -p medical-voucher
 
 jobs:
   fmt:
