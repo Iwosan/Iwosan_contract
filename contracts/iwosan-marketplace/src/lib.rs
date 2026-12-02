@@ -113,6 +113,9 @@ enum DataKey {
     RentPaid(u64, Address),
     /// Who ended up owning a `RentToOwn` listing.
     Owner(u64),
+    /// A seller with at least one verified listing. Other contracts (e.g. the
+    /// medical vouchers) use this to spend only with trusted sellers.
+    VerifiedSeller(Address),
 }
 
 /// Mirrors `CredentialType` in `contracts/credential-issuer-registry`. Enum
@@ -297,6 +300,11 @@ impl IwosanMarketplace {
         env.storage()
             .persistent()
             .set(&DataKey::Listing(id), &listing);
+        if listing.verified {
+            env.storage()
+                .persistent()
+                .set(&DataKey::VerifiedSeller(listing.seller.clone()), &true);
+        }
         Listed {
             id,
             seller: listing.seller,
@@ -313,8 +321,39 @@ impl IwosanMarketplace {
         listing.verified = true;
         env.storage()
             .persistent()
+            .set(&DataKey::VerifiedSeller(listing.seller.clone()), &true);
+        env.storage()
+            .persistent()
             .set(&DataKey::Listing(listing_id), &listing);
         Verified { id: listing_id }.publish(&env);
+    }
+
+    /// Whether `seller` may be paid from a medical voucher: the admin has
+    /// verified at least one of their listings, or they hold a valid registry
+    /// credential. A voucher contract calls this before releasing funds.
+    pub fn is_trusted_seller(env: Env, seller: Address) -> bool {
+        let verified = env
+            .storage()
+            .persistent()
+            .get::<DataKey, bool>(&DataKey::VerifiedSeller(seller.clone()))
+            .unwrap_or(false);
+        if verified {
+            return true;
+        }
+
+        let Some(registry) = Self::credential_registry(env.clone()) else {
+            return false;
+        };
+        let registry = CredentialRegistryClient::new(&env, &registry);
+        [
+            CredentialType::DrugSeller,
+            CredentialType::NativeMedicinePractitioner,
+            CredentialType::Nurse,
+            CredentialType::Doctor,
+            CredentialType::LabScientist,
+        ]
+        .iter()
+        .any(|credential| registry.has_valid_credential(&seller, credential))
     }
 
     /// Admin points the marketplace at a deployed `credential-issuer-registry`.

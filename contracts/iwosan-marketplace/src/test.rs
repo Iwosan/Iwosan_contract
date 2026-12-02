@@ -84,6 +84,26 @@ fn verified_personnel_hire_can_be_refunded() {
     assert_eq!(client.get_order(&order).status, OrderStatus::Refunded);
 }
 
+#[test]
+fn verified_listing_makes_a_seller_trusted() {
+    let (env, client, _admin, _token) = setup();
+    let seller = Address::generate(&env);
+    assert!(!client.is_trusted_seller(&seller));
+
+    client.create_listing(
+        &seller,
+        &ListingKind::Equipment,
+        &TradeMode::Sale,
+        &String::from_str(&env, "Oxygen concentrator"),
+        &BytesN::from_array(&env, &[0; 32]),
+        &300,
+        &1,
+    );
+
+    assert!(client.is_trusted_seller(&seller));
+    assert!(!client.is_trusted_seller(&Address::generate(&env)));
+}
+
 mod credentials {
     use super::*;
     use credential_issuer_registry::{

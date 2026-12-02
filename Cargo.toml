@@ -53,6 +53,7 @@ members = [
   "contracts/treatment-crowdfund",
   "contracts/micro-insurance-pool",
   "contracts/training-certification",
+  "contracts/medical-voucher",
 ]
 exclude = ["contracts/patient-registry/benches"]
 
