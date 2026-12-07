@@ -34,6 +34,12 @@ pub enum Error {
     InsufficientStock = 6,
     InvalidMode = 7,
     OrderClosed = 8,
+    /// The order is not a rental with a security deposit.
+    NoDeposit = 9,
+    /// The deposit has already been returned or claimed.
+    DepositSettled = 10,
+    /// The caller is not the seller on this order.
+    NotSeller = 11,
 }
 
 /// What is being offered.
@@ -47,7 +53,8 @@ pub enum ListingKind {
 }
 
 /// How it is offered. `units` on an order means items for `Sale`, days for
-/// `Rental` and `RentToOwn`, and days/shifts for `Hire`.
+/// `Rental` and `RentToOwn`, and days/shifts for `Hire`. Rentals may require a
+/// refundable security deposit, which is escrowed with the rent.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TradeMode {
@@ -79,6 +86,8 @@ pub struct Listing {
     pub details_hash: BytesN<32>,
     /// Price per unit (item, day or shift) in the payment token.
     pub unit_price: i128,
+    /// Refundable security deposit for a `Rental`; `0` means no deposit.
+    pub deposit: i128,
     /// Items in stock for `Sale`; ignored for `Rental` and `Hire`.
     pub stock: u32,
     pub verified: bool,
@@ -93,7 +102,12 @@ pub struct Order {
     pub buyer: Address,
     pub seller: Address,
     pub units: u32,
+    /// Total escrowed: rent/price plus the rental deposit.
     pub amount: i128,
+    /// Rental security deposit included in `amount`; `0` when there is none.
+    pub deposit: i128,
+    /// Set once the deposit has been refunded or paid out as a damage claim.
+    pub deposit_settled: bool,
     pub status: OrderStatus,
 }
 
@@ -194,9 +208,10 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         stock: u32,
+        deposit: i128,
     ) -> u64 {
         seller.require_auth();
-        if unit_price <= 0 {
+        if unit_price <= 0 || deposit < 0 {
             panic_with_error!(&env, Error::InvalidAmount);
         }
         // Personnel are hired, never sold or rented; goods are never "hired".
@@ -206,7 +221,7 @@ impl IwosanMarketplace {
             ListingKind::Equipment => mode == TradeMode::Sale || mode == TradeMode::Rental,
             ListingKind::OrthodoxDrug | ListingKind::NativeDrug => mode == TradeMode::Sale,
         };
-        if !valid_mode {
+        if !valid_mode || (deposit > 0 && mode != TradeMode::Rental) {
             panic_with_error!(&env, Error::InvalidMode);
         }
         Self::store_listing(
@@ -218,6 +233,7 @@ impl IwosanMarketplace {
             details_hash,
             unit_price,
             stock,
+            deposit,
         )
     }
 
@@ -244,6 +260,7 @@ impl IwosanMarketplace {
             title,
             details_hash,
             unit_price,
+            0,
             0,
         );
         env.storage()
@@ -282,6 +299,7 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         stock: u32,
+        deposit: i128,
     ) -> u64 {
         let id = Self::next_id(env, DataKey::NextListingId);
         let listing = Listing {
@@ -292,6 +310,7 @@ impl IwosanMarketplace {
             title,
             details_hash,
             unit_price,
+            deposit,
             stock,
             // Equipment can trade immediately; drugs and personnel need review.
             verified: kind == ListingKind::Equipment,
@@ -395,7 +414,7 @@ impl IwosanMarketplace {
             .set(&DataKey::Listing(listing_id), &listing);
     }
 
-    /// Buyer pays `unit_price * units` into escrow.
+    /// Buyer pays `unit_price * units` plus any rental deposit into escrow.
     pub fn place_order(env: Env, buyer: Address, listing_id: u64, units: u32) -> u64 {
         buyer.require_auth();
         if units == 0 {
@@ -418,9 +437,13 @@ impl IwosanMarketplace {
                 .set(&DataKey::Listing(listing_id), &listing);
         }
 
-        let amount = listing
+        let rent = listing
             .unit_price
             .checked_mul(units as i128)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidAmount));
+        // The deposit is escrowed alongside the rent and returned separately.
+        let amount = rent
+            .checked_add(listing.deposit)
             .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidAmount));
         let id = Self::next_id(&env, DataKey::NextOrderId);
         let order = Order {
@@ -430,6 +453,8 @@ impl IwosanMarketplace {
             seller: listing.seller,
             units,
             amount,
+            deposit: listing.deposit,
+            deposit_settled: false,
             status: OrderStatus::Escrowed,
         };
         // Persist the order before moving funds.
@@ -451,6 +476,67 @@ impl IwosanMarketplace {
         let order = Self::get_order(env.clone(), order_id);
         order.seller.require_auth();
         Self::settle(&env, order, false);
+    }
+
+    /// Seller confirms a rented item was returned undamaged; the buyer gets the
+    /// security deposit back. The rent must already have been released.
+    pub fn confirm_return(env: Env, seller: Address, order_id: u64) {
+        let mut order = Self::get_order(env.clone(), order_id);
+        if order.seller != seller {
+            panic_with_error!(&env, Error::NotSeller);
+        }
+        seller.require_auth();
+        Self::require_deposit_held(&env, &order);
+        order.deposit_settled = true;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Order(order_id), &order);
+        Self::token(&env).transfer(
+            &env.current_contract_address(),
+            &order.buyer,
+            &order.deposit,
+        );
+    }
+
+    /// Seller claims part of the deposit for damage. The admin must approve the
+    /// claim, which pays `amount` to the seller and refunds the rest to the
+    /// buyer. The rent must already have been released.
+    pub fn claim_damage(env: Env, seller: Address, order_id: u64, amount: i128) {
+        let mut order = Self::get_order(env.clone(), order_id);
+        if order.seller != seller {
+            panic_with_error!(&env, Error::NotSeller);
+        }
+        seller.require_auth();
+        Self::admin(&env).require_auth();
+        Self::require_deposit_held(&env, &order);
+        if amount <= 0 || amount > order.deposit {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        order.deposit_settled = true;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Order(order_id), &order);
+
+        let token = Self::token(&env);
+        let escrow = env.current_contract_address();
+        token.transfer(&escrow, &seller, &amount);
+        let remainder = order.deposit - amount;
+        if remainder > 0 {
+            token.transfer(&escrow, &order.buyer, &remainder);
+        }
+    }
+
+    /// A deposit can only be settled once, and only after the rent is released.
+    fn require_deposit_held(env: &Env, order: &Order) {
+        if order.status != OrderStatus::Released {
+            panic_with_error!(env, Error::OrderClosed);
+        }
+        if order.deposit <= 0 {
+            panic_with_error!(env, Error::NoDeposit);
+        }
+        if order.deposit_settled {
+            panic_with_error!(env, Error::DepositSettled);
+        }
     }
 
     /// Admin resolves a dispute in favour of the seller (`release = true`) or
@@ -486,11 +572,21 @@ impl IwosanMarketplace {
             order.status = OrderStatus::Refunded;
             order.buyer.clone()
         };
+        // A full refund returns the deposit too; on release it stays escrowed
+        // until the seller confirms the return or claims damage.
+        if !release {
+            order.deposit_settled = true;
+        }
+        let payout = if release {
+            order.amount - order.deposit
+        } else {
+            order.amount
+        };
         // Close the order before the transfer so it cannot be settled twice.
         env.storage()
             .persistent()
             .set(&DataKey::Order(order.id), &order);
-        Self::token(env).transfer(&env.current_contract_address(), &to, &order.amount);
+        Self::token(env).transfer(&env.current_contract_address(), &to, &payout);
         Settled {
             id: order.id,
             release,

@@ -30,6 +30,7 @@ fn equipment_sale_releases_escrow_to_seller() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &2,
+        &0,
     );
     let order = client.place_order(&buyer, &listing, &2);
     client.confirm_order(&order);
@@ -56,6 +57,7 @@ fn unverified_native_drug_cannot_be_ordered() {
         &BytesN::from_array(&env, &[0; 32]),
         &50,
         &10,
+        &0,
     );
     client.place_order(&buyer, &listing, &1);
 }
@@ -74,6 +76,7 @@ fn verified_personnel_hire_can_be_refunded() {
         &String::from_str(&env, "Registered nurse, night shift"),
         &BytesN::from_array(&env, &[0; 32]),
         &100,
+        &0,
         &0,
     );
     client.verify_listing(&listing);
@@ -98,6 +101,7 @@ fn verified_listing_makes_a_seller_trusted() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &1,
+        &0,
     );
 
     assert!(client.is_trusted_seller(&seller));
@@ -155,6 +159,7 @@ mod credentials {
             &BytesN::from_array(&s.env, &[0; 32]),
             &20,
             &10,
+            &0,
         )
     }
 
@@ -186,6 +191,7 @@ mod credentials {
             &String::from_str(&s.env, "General practitioner, day shift"),
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
+            &0,
             &0,
         );
 
@@ -390,6 +396,190 @@ mod rent_to_own {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &0,
+            &0,
         );
+    }
+}
+
+mod deposits {
+    use super::*;
+
+    struct Setup {
+        env: Env,
+        market: IwosanMarketplaceClient<'static>,
+        contract: Address,
+        token: Address,
+        seller: Address,
+        buyer: Address,
+        listing: u64,
+    }
+
+    /// A wheelchair rented at 100 per day with a 500 refundable deposit.
+    fn setup() -> Setup {
+        let (env, market, _admin, token) = super::setup();
+        let seller = Address::generate(&env);
+        let buyer = Address::generate(&env);
+        StellarAssetClient::new(&env, &token).mint(&buyer, &5_000);
+        let listing = market.create_listing(
+            &seller,
+            &ListingKind::Equipment,
+            &TradeMode::Rental,
+            &String::from_str(&env, "Wheelchair"),
+            &BytesN::from_array(&env, &[0; 32]),
+            &100,
+            &0,
+            &500,
+        );
+        let contract = market.address.clone();
+        Setup {
+            env,
+            market,
+            contract,
+            token,
+            seller,
+            buyer,
+            listing,
+        }
+    }
+
+    fn balance(s: &Setup, address: &Address) -> i128 {
+        token::Client::new(&s.env, &s.token).balance(address)
+    }
+
+    #[test]
+    fn rental_order_escrows_rent_and_deposit() {
+        let s = setup();
+
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+
+        let stored = s.market.get_order(&order);
+        assert_eq!(stored.amount, 700);
+        assert_eq!(stored.deposit, 500);
+        assert!(!stored.deposit_settled);
+        assert_eq!(balance(&s, &s.buyer), 4_300);
+        assert_eq!(balance(&s, &s.contract), 700);
+    }
+
+    #[test]
+    fn confirming_return_refunds_the_deposit_to_the_buyer() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+
+        // Rent reaches the seller; the deposit stays in escrow.
+        assert_eq!(balance(&s, &s.seller), 200);
+        assert_eq!(balance(&s, &s.buyer), 4_300);
+
+        s.market.confirm_return(&s.seller, &order);
+
+        assert_eq!(balance(&s, &s.buyer), 4_800);
+        assert_eq!(balance(&s, &s.contract), 0);
+        assert!(s.market.get_order(&order).deposit_settled);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #10)")]
+    fn deposit_cannot_be_returned_twice() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+        s.market.confirm_return(&s.seller, &order);
+
+        s.market.confirm_return(&s.seller, &order);
+    }
+
+    #[test]
+    fn damage_claim_pays_the_seller_and_refunds_the_remainder() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+
+        s.market.claim_damage(&s.seller, &order, &300);
+
+        // Seller keeps the rent plus the approved damage amount.
+        assert_eq!(balance(&s, &s.seller), 500);
+        // Buyer gets the unused part of the deposit back.
+        assert_eq!(balance(&s, &s.buyer), 4_500);
+        assert_eq!(balance(&s, &s.contract), 0);
+        assert!(s.market.get_order(&order).deposit_settled);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #10)")]
+    fn return_and_damage_claim_cannot_both_pay_out() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+        s.market.confirm_return(&s.seller, &order);
+
+        s.market.claim_damage(&s.seller, &order, &300);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #7)")]
+    fn non_rental_listings_cannot_have_a_deposit() {
+        let s = setup();
+        s.market.create_listing(
+            &s.seller,
+            &ListingKind::Equipment,
+            &TradeMode::Sale,
+            &String::from_str(&s.env, "Crutches"),
+            &BytesN::from_array(&s.env, &[0; 32]),
+            &100,
+            &5,
+            &500,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #9)")]
+    fn return_requires_a_deposit() {
+        let s = setup();
+        let listing = s.market.create_listing(
+            &s.seller,
+            &ListingKind::Equipment,
+            &TradeMode::Sale,
+            &String::from_str(&s.env, "Crutches"),
+            &BytesN::from_array(&s.env, &[0; 32]),
+            &100,
+            &5,
+            &0,
+        );
+        let order = s.market.place_order(&s.buyer, &listing, &1);
+        s.market.confirm_order(&order);
+
+        s.market.confirm_return(&s.seller, &order);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #3)")]
+    fn damage_claim_cannot_exceed_the_deposit() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+
+        s.market.claim_damage(&s.seller, &order, &501);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #11)")]
+    fn only_the_listing_seller_can_confirm_the_return() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+        s.market.confirm_order(&order);
+        let stranger = Address::generate(&s.env);
+
+        s.market.confirm_return(&stranger, &order);
+    }
+
+    #[test]
+    fn refunding_a_rental_returns_the_whole_escrow_and_closes_the_deposit() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &2);
+
+        s.market.refund_order(&order);
+
+        assert_eq!(balance(&s, &s.buyer), 5_000);
+        assert!(s.market.get_order(&order).deposit_settled);
     }
 }
