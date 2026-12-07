@@ -30,7 +30,6 @@ fn equipment_sale_releases_escrow_to_seller() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &2,
-        &0,
     );
     let order = client.place_order(&buyer, &listing, &2);
     client.confirm_order(&order);
@@ -57,7 +56,6 @@ fn unverified_native_drug_cannot_be_ordered() {
         &BytesN::from_array(&env, &[0; 32]),
         &50,
         &10,
-        &0,
     );
     client.place_order(&buyer, &listing, &1);
 }
@@ -76,7 +74,6 @@ fn verified_personnel_hire_can_be_refunded() {
         &String::from_str(&env, "Registered nurse, night shift"),
         &BytesN::from_array(&env, &[0; 32]),
         &100,
-        &0,
         &0,
     );
     client.verify_listing(&listing);
@@ -101,7 +98,6 @@ fn verified_listing_makes_a_seller_trusted() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &1,
-        &0,
     );
 
     assert!(client.is_trusted_seller(&seller));
@@ -159,7 +155,6 @@ mod credentials {
             &BytesN::from_array(&s.env, &[0; 32]),
             &20,
             &10,
-            &0,
         )
     }
 
@@ -191,7 +186,6 @@ mod credentials {
             &String::from_str(&s.env, "General practitioner, day shift"),
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
-            &0,
             &0,
         );
 
@@ -396,7 +390,6 @@ mod rent_to_own {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &0,
-            &0,
         );
     }
 }
@@ -420,14 +413,11 @@ mod deposits {
         let seller = Address::generate(&env);
         let buyer = Address::generate(&env);
         StellarAssetClient::new(&env, &token).mint(&buyer, &5_000);
-        let listing = market.create_listing(
+        let listing = market.create_rental_listing(
             &seller,
-            &ListingKind::Equipment,
-            &TradeMode::Rental,
             &String::from_str(&env, "Wheelchair"),
             &BytesN::from_array(&env, &[0; 32]),
             &100,
-            &0,
             &500,
         );
         let contract = market.address.clone();
@@ -516,10 +506,9 @@ mod deposits {
     }
 
     #[test]
-    #[should_panic(expected = "Error(Contract, #7)")]
-    fn non_rental_listings_cannot_have_a_deposit() {
+    fn sale_listings_have_no_deposit() {
         let s = setup();
-        s.market.create_listing(
+        let listing = s.market.create_listing(
             &s.seller,
             &ListingKind::Equipment,
             &TradeMode::Sale,
@@ -527,8 +516,9 @@ mod deposits {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &5,
-            &500,
         );
+
+        assert_eq!(s.market.get_listing(&listing).deposit, 0);
     }
 
     #[test]
@@ -543,7 +533,6 @@ mod deposits {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &5,
-            &0,
         );
         let order = s.market.place_order(&s.buyer, &listing, &1);
         s.market.confirm_order(&order);

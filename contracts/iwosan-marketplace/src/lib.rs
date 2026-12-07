@@ -208,10 +208,9 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         stock: u32,
-        deposit: i128,
     ) -> u64 {
         seller.require_auth();
-        if unit_price <= 0 || deposit < 0 {
+        if unit_price <= 0 {
             panic_with_error!(&env, Error::InvalidAmount);
         }
         // Personnel are hired, never sold or rented; goods are never "hired".
@@ -221,7 +220,7 @@ impl IwosanMarketplace {
             ListingKind::Equipment => mode == TradeMode::Sale || mode == TradeMode::Rental,
             ListingKind::OrthodoxDrug | ListingKind::NativeDrug => mode == TradeMode::Sale,
         };
-        if !valid_mode || (deposit > 0 && mode != TradeMode::Rental) {
+        if !valid_mode {
             panic_with_error!(&env, Error::InvalidMode);
         }
         Self::store_listing(
@@ -233,6 +232,33 @@ impl IwosanMarketplace {
             details_hash,
             unit_price,
             stock,
+            0,
+        )
+    }
+
+    /// Lists equipment for rent with a refundable security deposit (`0` for
+    /// none). The deposit is escrowed with each order's rent.
+    pub fn create_rental_listing(
+        env: Env,
+        seller: Address,
+        title: String,
+        details_hash: BytesN<32>,
+        unit_price: i128,
+        deposit: i128,
+    ) -> u64 {
+        seller.require_auth();
+        if unit_price <= 0 || deposit < 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        Self::store_listing(
+            &env,
+            seller,
+            ListingKind::Equipment,
+            TradeMode::Rental,
+            title,
+            details_hash,
+            unit_price,
+            0,
             deposit,
         )
     }
