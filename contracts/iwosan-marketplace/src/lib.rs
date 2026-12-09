@@ -19,7 +19,7 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, Address, BytesN, Env, String,
+    panic_with_error, token, Address, BytesN, Env, String, Vec,
 };
 
 #[contracterror]
@@ -40,6 +40,8 @@ pub enum Error {
     DepositSettled = 10,
     /// The caller is not the seller on this order.
     NotSeller = 11,
+    /// The listing's payment token is not on the admin allow-list.
+    TokenNotAllowed = 12,
 }
 
 /// What is being offered.
@@ -84,6 +86,9 @@ pub struct Listing {
     pub title: String,
     /// Hash of off-chain details (photos, NAFDAC number, licence, etc.).
     pub details_hash: BytesN<32>,
+    /// Payment token (a SAC address) the seller prices this listing in. Must
+    /// be on the admin-managed allow-list.
+    pub token: Address,
     /// Price per unit (item, day or shift) in the payment token.
     pub unit_price: i128,
     /// Refundable security deposit for a `Rental`; `0` means no deposit.
@@ -106,6 +111,8 @@ pub struct Order {
     pub amount: i128,
     /// Rental security deposit included in `amount`; `0` when there is none.
     pub deposit: i128,
+    /// Token the escrow holds for this order, copied from the listing.
+    pub token: Address,
     /// Set once the deposit has been refunded or paid out as a damage claim.
     pub deposit_settled: bool,
     pub status: OrderStatus,
@@ -114,7 +121,12 @@ pub struct Order {
 #[contracttype]
 enum DataKey {
     Admin,
+    /// The token the marketplace was deployed with; also the default listing token.
     Token,
+    /// Payment tokens the admin allows listings to be priced in.
+    AllowedToken(Address),
+    /// The same allow-list, in the order tokens were added.
+    TokenList,
     NextListingId,
     NextOrderId,
     Listing(u64),
@@ -193,10 +205,53 @@ pub struct IwosanMarketplace;
 
 #[contractimpl]
 impl IwosanMarketplace {
-    /// Sets the admin and the payment token (e.g. a USDC or XLM SAC address).
+    /// Sets the admin and the default payment token (e.g. a USDC or XLM SAC
+    /// address). The default token is added to the allow-list; admins add the
+    /// rest with `add_token`.
     pub fn __constructor(env: Env, admin: Address, token: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Token, &token);
+        Self::allow_token(&env, &token);
+    }
+
+    /// Admin adds a payment token (a SAC address) sellers may price in.
+    pub fn add_token(env: Env, token: Address) {
+        Self::admin(&env).require_auth();
+        Self::allow_token(&env, &token);
+    }
+
+    /// Admin stops sellers pricing new listings in `token`. Escrowed orders in
+    /// that token can still be settled.
+    pub fn remove_token(env: Env, token: Address) {
+        Self::admin(&env).require_auth();
+        env.storage()
+            .persistent()
+            .remove(&DataKey::AllowedToken(token.clone()));
+        let mut tokens: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::TokenList)
+            .unwrap_or(Vec::new(&env));
+        if let Some(index) = tokens.first_index_of(&token) {
+            tokens.remove(index);
+            env.storage().instance().set(&DataKey::TokenList, &tokens);
+        }
+    }
+
+    /// Whether listings may be priced in `token`.
+    pub fn is_allowed_token(env: Env, token: Address) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::AllowedToken(token))
+            .unwrap_or(false)
+    }
+
+    /// Payment tokens currently allowed for listings.
+    pub fn allowed_tokens(env: Env) -> Vec<Address> {
+        env.storage()
+            .instance()
+            .get(&DataKey::TokenList)
+            .unwrap_or(Vec::new(&env))
     }
 
     pub fn create_listing(
@@ -208,8 +263,12 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         stock: u32,
+        token: Address,
     ) -> u64 {
         seller.require_auth();
+        if !Self::is_allowed_token(env.clone(), token.clone()) {
+            panic_with_error!(&env, Error::TokenNotAllowed);
+        }
         if unit_price <= 0 {
             panic_with_error!(&env, Error::InvalidAmount);
         }
@@ -233,6 +292,7 @@ impl IwosanMarketplace {
             unit_price,
             stock,
             0,
+            token,
         )
     }
 
@@ -245,8 +305,12 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         deposit: i128,
+        token: Address,
     ) -> u64 {
         seller.require_auth();
+        if !Self::is_allowed_token(env.clone(), token.clone()) {
+            panic_with_error!(&env, Error::TokenNotAllowed);
+        }
         if unit_price <= 0 || deposit < 0 {
             panic_with_error!(&env, Error::InvalidAmount);
         }
@@ -260,6 +324,7 @@ impl IwosanMarketplace {
             unit_price,
             0,
             deposit,
+            token,
         )
     }
 
@@ -273,8 +338,12 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         target_price: i128,
+        token: Address,
     ) -> u64 {
         seller.require_auth();
+        if !Self::is_allowed_token(env.clone(), token.clone()) {
+            panic_with_error!(&env, Error::TokenNotAllowed);
+        }
         if unit_price <= 0 || target_price < unit_price {
             panic_with_error!(&env, Error::InvalidAmount);
         }
@@ -288,6 +357,7 @@ impl IwosanMarketplace {
             unit_price,
             0,
             0,
+            token,
         );
         env.storage()
             .persistent()
@@ -326,6 +396,7 @@ impl IwosanMarketplace {
         unit_price: i128,
         stock: u32,
         deposit: i128,
+        token: Address,
     ) -> u64 {
         let id = Self::next_id(env, DataKey::NextListingId);
         let listing = Listing {
@@ -335,6 +406,7 @@ impl IwosanMarketplace {
             mode,
             title,
             details_hash,
+            token,
             unit_price,
             deposit,
             stock,
@@ -480,12 +552,17 @@ impl IwosanMarketplace {
             units,
             amount,
             deposit: listing.deposit,
+            token: listing.token.clone(),
             deposit_settled: false,
             status: OrderStatus::Escrowed,
         };
         // Persist the order before moving funds.
         env.storage().persistent().set(&DataKey::Order(id), &order);
-        Self::token(&env).transfer(&buyer, env.current_contract_address(), &amount);
+        token::Client::new(&env, &order.token).transfer(
+            &buyer,
+            env.current_contract_address(),
+            &amount,
+        );
         Ordered { id, amount }.publish(&env);
         id
     }
@@ -517,7 +594,7 @@ impl IwosanMarketplace {
         env.storage()
             .persistent()
             .set(&DataKey::Order(order_id), &order);
-        Self::token(&env).transfer(
+        token::Client::new(&env, &order.token).transfer(
             &env.current_contract_address(),
             &order.buyer,
             &order.deposit,
@@ -543,7 +620,7 @@ impl IwosanMarketplace {
             .persistent()
             .set(&DataKey::Order(order_id), &order);
 
-        let token = Self::token(&env);
+        let token = token::Client::new(&env, &order.token);
         let escrow = env.current_contract_address();
         token.transfer(&escrow, &seller, &amount);
         let remainder = order.deposit - amount;
@@ -612,7 +689,11 @@ impl IwosanMarketplace {
         env.storage()
             .persistent()
             .set(&DataKey::Order(order.id), &order);
-        Self::token(env).transfer(&env.current_contract_address(), &to, &payout);
+        token::Client::new(env, &order.token).transfer(
+            &env.current_contract_address(),
+            &to,
+            &payout,
+        );
         Settled {
             id: order.id,
             release,
@@ -701,9 +782,25 @@ impl IwosanMarketplace {
         env.storage().instance().get(&DataKey::Admin).unwrap()
     }
 
-    fn token(env: &Env) -> token::Client<'_> {
-        let address: Address = env.storage().instance().get(&DataKey::Token).unwrap();
-        token::Client::new(env, &address)
+    fn allow_token(env: &Env, token: &Address) {
+        if env
+            .storage()
+            .persistent()
+            .get(&DataKey::AllowedToken(token.clone()))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        env.storage()
+            .persistent()
+            .set(&DataKey::AllowedToken(token.clone()), &true);
+        let mut tokens: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::TokenList)
+            .unwrap_or(Vec::new(env));
+        tokens.push_back(token.clone());
+        env.storage().instance().set(&DataKey::TokenList, &tokens);
     }
 }
 

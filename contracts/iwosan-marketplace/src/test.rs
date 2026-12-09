@@ -30,6 +30,7 @@ fn equipment_sale_releases_escrow_to_seller() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &2,
+        &token,
     );
     let order = client.place_order(&buyer, &listing, &2);
     client.confirm_order(&order);
@@ -56,6 +57,7 @@ fn unverified_native_drug_cannot_be_ordered() {
         &BytesN::from_array(&env, &[0; 32]),
         &50,
         &10,
+        &token,
     );
     client.place_order(&buyer, &listing, &1);
 }
@@ -75,6 +77,7 @@ fn verified_personnel_hire_can_be_refunded() {
         &BytesN::from_array(&env, &[0; 32]),
         &100,
         &0,
+        &token,
     );
     client.verify_listing(&listing);
     let order = client.place_order(&clinic, &listing, &3);
@@ -86,7 +89,7 @@ fn verified_personnel_hire_can_be_refunded() {
 
 #[test]
 fn verified_listing_makes_a_seller_trusted() {
-    let (env, client, _admin, _token) = setup();
+    let (env, client, _admin, token) = setup();
     let seller = Address::generate(&env);
     assert!(!client.is_trusted_seller(&seller));
 
@@ -98,6 +101,7 @@ fn verified_listing_makes_a_seller_trusted() {
         &BytesN::from_array(&env, &[0; 32]),
         &300,
         &1,
+        &token,
     );
 
     assert!(client.is_trusted_seller(&seller));
@@ -119,6 +123,7 @@ mod credentials {
         issuer: Address,
         seller: Address,
         buyer: Address,
+        token: Address,
     }
 
     /// Marketplace wired to a credential registry, with the admin-verify
@@ -143,6 +148,7 @@ mod credentials {
             issuer,
             seller,
             buyer,
+            token,
         }
     }
 
@@ -155,6 +161,7 @@ mod credentials {
             &BytesN::from_array(&s.env, &[0; 32]),
             &20,
             &10,
+            &s.token,
         )
     }
 
@@ -187,6 +194,7 @@ mod credentials {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &0,
+            &s.token,
         );
 
         s.market.place_order(&s.buyer, &listing, &1);
@@ -283,6 +291,7 @@ mod rent_to_own {
             &BytesN::from_array(&env, &[0; 32]),
             &100,
             &1_000,
+            &token,
         );
         Setup {
             env,
@@ -375,6 +384,7 @@ mod rent_to_own {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &50,
+            &s.token,
         );
     }
 
@@ -390,6 +400,7 @@ mod rent_to_own {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &0,
+            &s.token,
         );
     }
 }
@@ -419,6 +430,7 @@ mod deposits {
             &BytesN::from_array(&env, &[0; 32]),
             &100,
             &500,
+            &token,
         );
         let contract = market.address.clone();
         Setup {
@@ -516,6 +528,7 @@ mod deposits {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &5,
+            &s.token,
         );
 
         assert_eq!(s.market.get_listing(&listing).deposit, 0);
@@ -533,6 +546,7 @@ mod deposits {
             &BytesN::from_array(&s.env, &[0; 32]),
             &100,
             &5,
+            &s.token,
         );
         let order = s.market.place_order(&s.buyer, &listing, &1);
         s.market.confirm_order(&order);
@@ -570,5 +584,147 @@ mod deposits {
 
         assert_eq!(balance(&s, &s.buyer), 5_000);
         assert!(s.market.get_order(&order).deposit_settled);
+    }
+}
+
+mod payment_tokens {
+    use super::*;
+
+    struct Setup {
+        env: Env,
+        market: IwosanMarketplaceClient<'static>,
+        admin: Address,
+        usdc: Address,
+        ngn: Address,
+        seller: Address,
+        buyer: Address,
+    }
+
+    /// The constructor's USDC token plus an admin-allowed NGN stablecoin.
+    fn setup() -> Setup {
+        let (env, market, admin, usdc) = super::setup();
+        let ngn = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        market.add_token(&ngn);
+        let seller = Address::generate(&env);
+        let buyer = Address::generate(&env);
+        Setup {
+            env,
+            market,
+            admin,
+            usdc,
+            ngn,
+            seller,
+            buyer,
+        }
+    }
+
+    fn sale_listing(s: &Setup, token: &Address) -> u64 {
+        s.market.create_listing(
+            &s.seller,
+            &ListingKind::Equipment,
+            &TradeMode::Sale,
+            &String::from_str(&s.env, "Blood pressure monitor"),
+            &BytesN::from_array(&s.env, &[0; 32]),
+            &100,
+            &5,
+            token,
+        )
+    }
+
+    #[test]
+    fn constructor_token_is_allowed_and_listed() {
+        let s = setup();
+
+        assert!(s.market.is_allowed_token(&s.usdc));
+        assert!(s.market.is_allowed_token(&s.ngn));
+        assert_eq!(
+            s.market.allowed_tokens(),
+            Vec::from_array(&s.env, [s.usdc.clone(), s.ngn.clone()])
+        );
+    }
+
+    #[test]
+    fn listing_records_the_token_it_is_priced_in() {
+        let s = setup();
+
+        let listing = sale_listing(&s, &s.ngn);
+
+        assert_eq!(s.market.get_listing(&listing).token, s.ngn);
+    }
+
+    #[test]
+    fn order_is_escrowed_and_settled_in_the_listing_token() {
+        let s = setup();
+        StellarAssetClient::new(&s.env, &s.ngn).mint(&s.buyer, &1_000);
+        let listing = sale_listing(&s, &s.ngn);
+        let order = s.market.place_order(&s.buyer, &listing, &2);
+
+        assert_eq!(s.market.get_order(&order).token, s.ngn);
+
+        s.market.confirm_order(&order);
+
+        let ngn = token::Client::new(&s.env, &s.ngn);
+        let usdc = token::Client::new(&s.env, &s.usdc);
+        assert_eq!(ngn.balance(&s.seller), 200);
+        assert_eq!(ngn.balance(&s.buyer), 800);
+        assert_eq!(usdc.balance(&s.seller), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #12)")]
+    fn listing_in_a_token_off_the_allow_list_is_rejected() {
+        let s = setup();
+        let stranger_token = s
+            .env
+            .register_stellar_asset_contract_v2(s.admin.clone())
+            .address();
+
+        sale_listing(&s, &stranger_token);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #12)")]
+    fn rent_to_own_in_a_token_off_the_allow_list_is_rejected() {
+        let s = setup();
+        let stranger_token = s
+            .env
+            .register_stellar_asset_contract_v2(s.admin.clone())
+            .address();
+
+        s.market.create_rent_to_own_listing(
+            &s.seller,
+            &String::from_str(&s.env, "Electric hospital bed"),
+            &BytesN::from_array(&s.env, &[0; 32]),
+            &100,
+            &1_000,
+            &stranger_token,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #12)")]
+    fn removing_a_token_blocks_new_listings_in_it() {
+        let s = setup();
+        // An order escrowed before the token is removed can still settle.
+        StellarAssetClient::new(&s.env, &s.ngn).mint(&s.buyer, &1_000);
+        let listing = sale_listing(&s, &s.ngn);
+        let order = s.market.place_order(&s.buyer, &listing, &1);
+
+        s.market.remove_token(&s.ngn);
+        s.market.confirm_order(&order);
+        assert!(!s.market.is_allowed_token(&s.ngn));
+
+        sale_listing(&s, &s.ngn);
+    }
+
+    #[test]
+    fn adding_the_same_token_twice_keeps_one_entry() {
+        let s = setup();
+
+        s.market.add_token(&s.ngn);
+
+        assert_eq!(s.market.allowed_tokens().len(), 2);
     }
 }
