@@ -61,6 +61,7 @@ fn verify_seller_as_equipment_seller(s: &Setup) {
         &BytesN::from_array(&s.env, &[0; 32]),
         &100,
         &5,
+        &s.token,
     );
 }
 
