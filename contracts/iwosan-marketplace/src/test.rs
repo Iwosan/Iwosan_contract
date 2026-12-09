@@ -31,6 +31,7 @@ fn equipment_sale_releases_escrow_to_seller() {
         &300,
         &2,
         &token,
+        &7,
     );
     let order = client.place_order(&buyer, &listing, &2);
     client.confirm_order(&order);
@@ -58,6 +59,7 @@ fn unverified_native_drug_cannot_be_ordered() {
         &50,
         &10,
         &token,
+        &7,
     );
     client.place_order(&buyer, &listing, &1);
 }
@@ -78,6 +80,7 @@ fn verified_personnel_hire_can_be_refunded() {
         &100,
         &0,
         &token,
+        &7,
     );
     client.verify_listing(&listing);
     let order = client.place_order(&clinic, &listing, &3);
@@ -102,6 +105,7 @@ fn verified_listing_makes_a_seller_trusted() {
         &300,
         &1,
         &token,
+        &7,
     );
 
     assert!(client.is_trusted_seller(&seller));
@@ -162,6 +166,7 @@ mod credentials {
             &20,
             &10,
             &s.token,
+            &7,
         )
     }
 
@@ -195,6 +200,7 @@ mod credentials {
             &100,
             &0,
             &s.token,
+            &7,
         );
 
         s.market.place_order(&s.buyer, &listing, &1);
@@ -292,6 +298,7 @@ mod rent_to_own {
             &100,
             &1_000,
             &token,
+            &7,
         );
         Setup {
             env,
@@ -385,6 +392,7 @@ mod rent_to_own {
             &100,
             &50,
             &s.token,
+            &7,
         );
     }
 
@@ -401,6 +409,7 @@ mod rent_to_own {
             &100,
             &0,
             &s.token,
+            &7,
         );
     }
 }
@@ -431,6 +440,7 @@ mod deposits {
             &100,
             &500,
             &token,
+            &7,
         );
         let contract = market.address.clone();
         Setup {
@@ -529,6 +539,7 @@ mod deposits {
             &100,
             &5,
             &s.token,
+            &7,
         );
 
         assert_eq!(s.market.get_listing(&listing).deposit, 0);
@@ -547,6 +558,7 @@ mod deposits {
             &100,
             &5,
             &s.token,
+            &7,
         );
         let order = s.market.place_order(&s.buyer, &listing, &1);
         s.market.confirm_order(&order);
@@ -630,6 +642,7 @@ mod payment_tokens {
             &100,
             &5,
             token,
+            &7,
         )
     }
 
@@ -700,6 +713,7 @@ mod payment_tokens {
             &100,
             &1_000,
             &stranger_token,
+            &7,
         );
     }
 
@@ -726,5 +740,136 @@ mod payment_tokens {
         s.market.add_token(&s.ngn);
 
         assert_eq!(s.market.allowed_tokens().len(), 2);
+    }
+}
+
+mod delivery_deadline {
+    use super::*;
+    use soroban_sdk::testutils::Ledger as _;
+
+    const NOW: u64 = 1_000_000;
+    const DAY: u64 = 86_400;
+
+    struct Setup {
+        env: Env,
+        market: IwosanMarketplaceClient<'static>,
+        token: Address,
+        seller: Address,
+        buyer: Address,
+        listing: u64,
+    }
+
+    /// A wheelchair sold with a 7-day delivery window.
+    fn setup() -> Setup {
+        let (env, market, _admin, token) = super::setup();
+        env.ledger().set_timestamp(NOW);
+        let seller = Address::generate(&env);
+        let buyer = Address::generate(&env);
+        StellarAssetClient::new(&env, &token).mint(&buyer, &1_000);
+        let listing = market.create_listing(
+            &seller,
+            &ListingKind::Equipment,
+            &TradeMode::Sale,
+            &String::from_str(&env, "Wheelchair"),
+            &BytesN::from_array(&env, &[0; 32]),
+            &100,
+            &5,
+            &token,
+            &7,
+        );
+        Setup {
+            env,
+            market,
+            token,
+            seller,
+            buyer,
+            listing,
+        }
+    }
+
+    fn balance(s: &Setup, who: &Address) -> i128 {
+        token::Client::new(&s.env, &s.token).balance(who)
+    }
+
+    #[test]
+    fn listing_stores_the_delivery_window() {
+        let s = setup();
+        assert_eq!(s.market.get_listing(&s.listing).delivery_days, 7);
+    }
+
+    #[test]
+    fn order_deadline_is_the_delivery_window_after_placement() {
+        let s = setup();
+        s.env.ledger().set_timestamp(NOW + 2 * DAY);
+
+        let order = s.market.place_order(&s.buyer, &s.listing, &1);
+
+        assert_eq!(s.market.get_order(&order).deadline, NOW + 2 * DAY + 7 * DAY);
+    }
+
+    #[test]
+    fn buyer_reclaims_the_escrow_after_the_deadline() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &1);
+        assert_eq!(balance(&s, &s.buyer), 900);
+
+        s.env.ledger().set_timestamp(NOW + 7 * DAY + 1);
+        s.market.reclaim_expired(&s.buyer, &order);
+
+        assert_eq!(balance(&s, &s.buyer), 1_000);
+        assert_eq!(balance(&s, &s.seller), 0);
+        assert_eq!(s.market.get_order(&order).status, OrderStatus::Refunded);
+    }
+
+    #[test]
+    fn deadline_returns_the_deposit_for_a_rental() {
+        let s = setup();
+        let listing = s.market.create_rental_listing(
+            &s.seller,
+            &String::from_str(&s.env, "Oxygen concentrator"),
+            &BytesN::from_array(&s.env, &[0; 32]),
+            &100,
+            &500,
+            &s.token,
+            &7,
+        );
+        let order = s.market.place_order(&s.buyer, &listing, &2);
+
+        s.env.ledger().set_timestamp(NOW + 7 * DAY + 1);
+        s.market.reclaim_expired(&s.buyer, &order);
+
+        assert_eq!(balance(&s, &s.buyer), 1_000);
+        assert!(s.market.get_order(&order).deposit_settled);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #13)")]
+    fn reclaim_before_the_deadline_fails() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &1);
+
+        s.env.ledger().set_timestamp(NOW + 7 * DAY);
+        s.market.reclaim_expired(&s.buyer, &order);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #14)")]
+    fn only_the_buyer_can_reclaim() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &1);
+
+        s.env.ledger().set_timestamp(NOW + 7 * DAY + 1);
+        s.market.reclaim_expired(&s.seller, &order);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #8)")]
+    fn a_delivered_order_cannot_be_reclaimed() {
+        let s = setup();
+        let order = s.market.place_order(&s.buyer, &s.listing, &1);
+        s.market.confirm_order(&order);
+
+        s.env.ledger().set_timestamp(NOW + 7 * DAY + 1);
+        s.market.reclaim_expired(&s.buyer, &order);
     }
 }
