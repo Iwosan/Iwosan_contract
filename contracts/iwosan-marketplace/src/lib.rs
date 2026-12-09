@@ -42,6 +42,10 @@ pub enum Error {
     NotSeller = 11,
     /// The listing's payment token is not on the admin allow-list.
     TokenNotAllowed = 12,
+    /// The delivery deadline has not passed yet.
+    DeliveryNotOverdue = 13,
+    /// The caller is not the buyer on this order.
+    NotBuyer = 14,
 }
 
 /// What is being offered.
@@ -89,6 +93,9 @@ pub struct Listing {
     /// Payment token (a SAC address) the seller prices this listing in. Must
     /// be on the admin-managed allow-list.
     pub token: Address,
+    /// Days the seller has to deliver after an order is placed. Once the
+    /// deadline passes with the order still escrowed, the buyer may reclaim.
+    pub delivery_days: u32,
     /// Price per unit (item, day or shift) in the payment token.
     pub unit_price: i128,
     /// Refundable security deposit for a `Rental`; `0` means no deposit.
@@ -113,6 +120,9 @@ pub struct Order {
     pub deposit: i128,
     /// Token the escrow holds for this order, copied from the listing.
     pub token: Address,
+    /// Ledger timestamp by which the seller must deliver; the buyer can
+    /// reclaim the escrow after it.
+    pub deadline: u64,
     /// Set once the deposit has been refunded or paid out as a damage claim.
     pub deposit_settled: bool,
     pub status: OrderStatus,
@@ -192,6 +202,15 @@ pub struct Settled {
     pub release: bool,
 }
 
+/// The seller missed the delivery deadline and the buyer took the escrow back.
+#[contractevent(topics = ["reclaimed"])]
+pub struct Reclaimed {
+    #[topic]
+    pub id: u64,
+    pub buyer: Address,
+    pub amount: i128,
+}
+
 /// A rent-to-own buyer has paid the full target price and now owns the item.
 #[contractevent(topics = ["owned"], data_format = "single-value")]
 pub struct Owned {
@@ -264,6 +283,7 @@ impl IwosanMarketplace {
         unit_price: i128,
         stock: u32,
         token: Address,
+        delivery_days: u32,
     ) -> u64 {
         seller.require_auth();
         if !Self::is_allowed_token(env.clone(), token.clone()) {
@@ -291,6 +311,7 @@ impl IwosanMarketplace {
             details_hash,
             unit_price,
             stock,
+            delivery_days,
             0,
             token,
         )
@@ -306,6 +327,7 @@ impl IwosanMarketplace {
         unit_price: i128,
         deposit: i128,
         token: Address,
+        delivery_days: u32,
     ) -> u64 {
         seller.require_auth();
         if !Self::is_allowed_token(env.clone(), token.clone()) {
@@ -323,6 +345,7 @@ impl IwosanMarketplace {
             details_hash,
             unit_price,
             0,
+            delivery_days,
             deposit,
             token,
         )
@@ -339,6 +362,7 @@ impl IwosanMarketplace {
         unit_price: i128,
         target_price: i128,
         token: Address,
+        delivery_days: u32,
     ) -> u64 {
         seller.require_auth();
         if !Self::is_allowed_token(env.clone(), token.clone()) {
@@ -356,6 +380,7 @@ impl IwosanMarketplace {
             details_hash,
             unit_price,
             0,
+            delivery_days,
             0,
             token,
         );
@@ -395,6 +420,7 @@ impl IwosanMarketplace {
         details_hash: BytesN<32>,
         unit_price: i128,
         stock: u32,
+        delivery_days: u32,
         deposit: i128,
         token: Address,
     ) -> u64 {
@@ -407,6 +433,7 @@ impl IwosanMarketplace {
             title,
             details_hash,
             token,
+            delivery_days,
             unit_price,
             deposit,
             stock,
@@ -553,6 +580,7 @@ impl IwosanMarketplace {
             amount,
             deposit: listing.deposit,
             token: listing.token.clone(),
+            deadline: env.ledger().timestamp() + (listing.delivery_days as u64) * 86_400,
             deposit_settled: false,
             status: OrderStatus::Escrowed,
         };
@@ -572,6 +600,31 @@ impl IwosanMarketplace {
         let order = Self::get_order(env.clone(), order_id);
         order.buyer.require_auth();
         Self::settle(&env, order, true);
+    }
+
+    /// Buyer takes the escrow back once the seller has missed the delivery
+    /// deadline. Only the order's buyer can reclaim, and only while the order
+    /// is still escrowed.
+    pub fn reclaim_expired(env: Env, buyer: Address, order_id: u64) {
+        let order = Self::get_order(env.clone(), order_id);
+        if order.buyer != buyer {
+            panic_with_error!(&env, Error::NotBuyer);
+        }
+        buyer.require_auth();
+        if order.status != OrderStatus::Escrowed {
+            panic_with_error!(&env, Error::OrderClosed);
+        }
+        if env.ledger().timestamp() <= order.deadline {
+            panic_with_error!(&env, Error::DeliveryNotOverdue);
+        }
+        let amount = order.amount;
+        Self::settle(&env, order, false);
+        Reclaimed {
+            id: order_id,
+            buyer,
+            amount,
+        }
+        .publish(&env);
     }
 
     /// Seller cancels the order; escrow goes back to the buyer.

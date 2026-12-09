@@ -62,6 +62,7 @@ fn verify_seller_as_equipment_seller(s: &Setup) {
         &100,
         &5,
         &s.token,
+        &7,
     );
 }
 
